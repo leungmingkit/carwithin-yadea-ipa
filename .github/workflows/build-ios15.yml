@@ -63,9 +63,32 @@ jobs:
           print("Patched OK")
           PY
 
+          # Fix Swift type-check timeout in NinebotVehicleKeyStore.swift
+          KEYSTORE=$(find /tmp/src -path '*/App/NinebotVehicleKeyStore.swift' | head -1)
+          echo "Patching $KEYSTORE"
+          python3 - "$KEYSTORE" <<'PY'
+          import sys
+          p = sys.argv[1]
+          s = open(p, encoding="utf-8").read()
+          old = "        guard let data = result as? Data, let record = try? JSONDecoder().decode(Record.self, from: data), [record.confirmedKey, record.pendingKey].allSatisfy({ $0 == nil || $0!.count == 32 || $0!.count == 16 }) else {"
+          new = (
+              "        func validKey(_ key: Data?) -> Bool {\n"
+              "            guard let key else { return true }\n"
+              "            return key.count == 32 || key.count == 16\n"
+              "        }\n"
+              "        guard let data = result as? Data, let record = try? JSONDecoder().decode(Record.self, from: data),\n"
+              "              validKey(record.confirmedKey), validKey(record.pendingKey) else {"
+          )
+          if old not in s:
+              raise SystemExit("PATCH FAILED: keystore block not found")
+          open(p, "w", encoding="utf-8").write(s.replace(old, new, 1))
+          print("Patched keystore OK")
+          PY
+
           F=$(find /tmp/src -maxdepth 3 -name generate_project.py | head -1)
           ROOT=$(dirname "$(dirname "$F")")
           cd "$ROOT"
+          # iOS 15 source already has deployment target 15.0; skip Yadea patches.
           python3 Tools/generate_project.py
           xcodebuild -project TDSCarKit.xcodeproj -scheme TDSCarKit \
             -configuration Release -sdk iphoneos \
