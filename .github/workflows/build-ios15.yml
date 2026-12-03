@@ -15,21 +15,22 @@ jobs:
   build:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Build IPA
         run: |
           set -euo pipefail
+
           curl -sSL -o /tmp/src.zip "$DEFAULT_SRC"
           rm -rf /tmp/src && mkdir -p /tmp/src
-          unzip -q /tmp/src.zip -d /tmp/src
+          df -h /tmp
+          ditto -x -k /tmp/src.zip /tmp/src || tar -xf /tmp/src.zip -C /tmp/src
+
           F=$(find /tmp/src -maxdepth 3 -name generate_project.py | head -1)
           ROOT=$(dirname "$(dirname "$F")")
           cd "$ROOT"
-
           # iOS 15 source already has deployment target 15.0; skip Yadea patches.
           python3 Tools/generate_project.py
-
           xcodebuild -project TDSCarKit.xcodeproj -scheme TDSCarKit \
             -configuration Release -sdk iphoneos \
             -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
@@ -42,7 +43,7 @@ jobs:
 
           curl -sSL -o /tmp/id.ipa "$IDENTITY_IPA"
           rm -rf /tmp/id && mkdir -p /tmp/id
-          unzip -q /tmp/id.ipa -d /tmp/id
+          ditto -x -k /tmp/id.ipa /tmp/id || tar -xf /tmp/id.ipa -C /tmp/id
           IDAPP=$(ls -d /tmp/id/Payload/*.app | head -1)
           for f in certificate.p7b leaf.cer private.x963; do
             [ -f "$IDAPP/$f" ] && cp "$IDAPP/$f" "$APP/$f"
