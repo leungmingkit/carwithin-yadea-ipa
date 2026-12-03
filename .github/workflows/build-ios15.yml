@@ -1,0 +1,63 @@
+name: Build CarWithin iOS15
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DEFAULT_SRC: "https://github.com/chang797/CarWithin/archive/refs/heads/codex/ninebot-live-telemetry-latency.zip"
+  BUNDLE_ID: "com.hanlinzhou.SameDeviceCarPlayPoC"
+  IDENTITY_IPA: "https://aka.doubaocdn.com/s/J2xwyMX7K9"
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build IPA
+        run: |
+          set -euo pipefail
+          curl -sSL -o /tmp/src.zip "$DEFAULT_SRC"
+          rm -rf /tmp/src && mkdir -p /tmp/src
+          unzip -q /tmp/src.zip -d /tmp/src
+          F=$(find /tmp/src -maxdepth 3 -name generate_project.py | head -1)
+          ROOT=$(dirname "$(dirname "$F")")
+          cd "$ROOT"
+
+          # iOS 15 source already has deployment target 15.0; skip Yadea patches.
+          python3 Tools/generate_project.py
+
+          xcodebuild -project TDSCarKit.xcodeproj -scheme TDSCarKit \
+            -configuration Release -sdk iphoneos \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" build
+
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          echo "MinimumOSVersion:"
+          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "$APP/Info.plist"
+
+          curl -sSL -o /tmp/id.ipa "$IDENTITY_IPA"
+          rm -rf /tmp/id && mkdir -p /tmp/id
+          unzip -q /tmp/id.ipa -d /tmp/id
+          IDAPP=$(ls -d /tmp/id/Payload/*.app | head -1)
+          for f in certificate.p7b leaf.cer private.x963; do
+            [ -f "$IDAPP/$f" ] && cp "$IDAPP/$f" "$APP/$f"
+          done
+
+          rm -rf /tmp/ipa && mkdir -p /tmp/ipa/Payload
+          cp -R "$APP" /tmp/ipa/Payload/
+          cd /tmp/ipa
+          zip -qry CarWithin-ios15-unsigned.ipa Payload
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp CarWithin-ios15-unsigned.ipa "$GITHUB_WORKSPACE/out/"
+          ls -lh "$GITHUB_WORKSPACE/out/CarWithin-ios15-unsigned.ipa"
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: CarWithin-ios15-unsigned
+          path: /tmp/ipa/CarWithin-ios15-unsigned.ipa
