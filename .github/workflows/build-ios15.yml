@@ -26,16 +26,52 @@ jobs:
           df -h /tmp
           ditto -x -k /tmp/src.zip /tmp/src || tar -xf /tmp/src.zip -C /tmp/src
 
+          # Fix iOS 15 build: move the condition inside ToolbarItem
+          SWIFT_FILE=$(find /tmp/src -path '*/App/AppReleaseViews.swift' | head -1)
+          echo "Patching $SWIFT_FILE"
+          python3 - "$SWIFT_FILE" <<'PY'
+          import sys
+          p = sys.argv[1]
+          s = open(p, encoding="utf-8").read()
+          old = (
+              "        .toolbar {\n"
+              "            if close != nil {\n"
+              "                ToolbarItem(placement: .confirmationAction) {\n"
+              "                    Button(CWL(\"完成\")) {\n"
+              "                        if automatic { AppUpdatePolicy().snooze() }\n"
+              "                        finish()\n"
+              "                    }\n"
+              "                }\n"
+              "            }\n"
+              "        }"
+          )
+          new = (
+              "        .toolbar {\n"
+              "            ToolbarItem(placement: .confirmationAction) {\n"
+              "                if close != nil {\n"
+              "                    Button(CWL(\"完成\")) {\n"
+              "                        if automatic { AppUpdatePolicy().snooze() }\n"
+              "                        finish()\n"
+              "                    }\n"
+              "                }\n"
+              "            }\n"
+              "        }"
+          )
+          if old not in s:
+              raise SystemExit("PATCH FAILED: target block not found")
+          open(p, "w", encoding="utf-8").write(s.replace(old, new, 1))
+          print("Patched OK")
+          PY
+
           F=$(find /tmp/src -maxdepth 3 -name generate_project.py | head -1)
           ROOT=$(dirname "$(dirname "$F")")
           cd "$ROOT"
-          # iOS 15 source already has deployment target 15.0; skip Yadea patches.
           python3 Tools/generate_project.py
           xcodebuild -project TDSCarKit.xcodeproj -scheme TDSCarKit \
             -configuration Release -sdk iphoneos \
             -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" build
+            PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" build 2>&1 | tee /tmp/xcodebuild.log
 
           APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
           echo "MinimumOSVersion:"
@@ -56,6 +92,11 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/out"
           cp CarWithin-ios15-unsigned.ipa "$GITHUB_WORKSPACE/out/"
           ls -lh "$GITHUB_WORKSPACE/out/CarWithin-ios15-unsigned.ipa"
+
+      - name: Show build errors
+        if: failure()
+        run: |
+          grep -E "error:|fatal error:|BUILD FAILED|PATCH FAILED" /tmp/xcodebuild.log 2>/dev/null | head -40 || true
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
